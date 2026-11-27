@@ -198,13 +198,20 @@ table.et tfoot td{font-weight:700;background:var(--surface-2);padding:8px 6px;bo
 .borr select.in{min-width:98px}
 .borr .bq{font-weight:700;color:var(--danger,#c0392b)}
 .acum .card-h{flex-wrap:wrap;gap:4px 12px}
-.kpis{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px;margin:2px 0 12px}
+.kpis{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:8px;margin:2px 0 12px}
 .kpi{border:1px solid var(--line);border-radius:10px;padding:8px 10px;background:var(--surface)}
 .kpi small{display:block;color:var(--muted);font-size:.74rem;font-weight:700;text-transform:uppercase;letter-spacing:.04em}
 .kpi b{font-size:1.25rem}
 .kpi.neg b{color:var(--danger,#c0392b)}
 .kpi.rem{border-color:var(--accent)}
 .kpi.rem b{color:var(--accent)}
+.kpi.pct.ok b,.pctb.ok b{color:#1E8E3E}
+.kpi.pct.mid b,.pctb.mid b{color:#B26A00}
+.kpi.pct.low b,.pctb.low b{color:var(--danger,#c0392b)}
+.pctb{display:inline-flex;align-items:center;gap:6px;justify-content:flex-end}
+.pctb i{display:block;height:6px;width:0;max-width:44px;border-radius:3px;background:currentColor;opacity:.35}
+.pctb.ok{color:#1E8E3E}.pctb.mid{color:#B26A00}.pctb.low{color:var(--danger,#c0392b)}
+.pctb{min-width:86px}.pctb i{flex:0 0 auto}
 .acum .bq{color:var(--danger,#c0392b);font-weight:700}
 .acum tr.ferrow td{background:var(--feriado-soft)}
 .remant{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:10px 4px 2px;font-size:.86rem;font-weight:600}
@@ -1167,9 +1174,10 @@ function remFinal(o){
   if (!o || !o.weekStart) return 0;
   return acumRows(fixCupos(JSON.parse(JSON.stringify(o)), o.weekStart)).tot.rem;
 }
+let prevRemFor = null;
 function ensurePrevRem(){
-  const w = S.week; if (w in PREV_REM) return;
-  PREV_REM[w] = null;
+  const w = S.week; if (prevRemFor === w) return; // se vuelve a calcular cada vez que se entra a la semana
+  prevRemFor = w; if (!(w in PREV_REM)) PREV_REM[w] = null;
   loadJSON(keyC(addDays(w, -7))).then(o => { PREV_REM[w] = o ? remFinal(o) : 0; if (S.sec === "cupos" && S.week === w) refreshAcum(); }).catch(() => {});
 }
 const remInicial = C => trim(C.remAnterior) ? num(C.remAnterior) : (PREV_REM[C.weekStart] || 0);
@@ -1180,28 +1188,34 @@ function acumRows(C){
     const fecha = addDays(C.weekStart, d), act = cu[d] - bd[d], des = num(C.descargados[d]);
     const vivo = trim(C.descargados[d]) !== "" || fecha <= today; // los días que vienen no suman hasta que tengan descargados
     let rd = null, ra = null;
-    if (vivo){ rd = act - des; acc += rd; ra = acc; last = ra; }
-    return { d, fecha, cupos:cu[d], borr:bd[d], act, des, rd, ra };
+    let pct = null;
+    if (vivo){ rd = act - des; acc += rd; ra = acc; last = ra; const tiene = trim(C.descargados[d]) !== ""; if (tiene && act > 0) pct = des / act; }
+    return { d, fecha, cupos:cu[d], borr:bd[d], act, des, rd, ra, pct, tiene:trim(C.descargados[d]) !== "" };
   });
   const sum = k => rows.reduce((a, r) => a + r[k], 0);
-  return { rows, tot:{ cupos:sum("cupos"), borr:sum("borr"), act:sum("act"), des:sum("des"), rem:last == null ? remInicial(C) : last } };
+  const vivos = rows.filter(r => r.tiene), va = vivos.reduce((a, r) => a + r.act, 0), vd = vivos.reduce((a, r) => a + r.des, 0);
+  return { rows, tot:{ cupos:sum("cupos"), borr:sum("borr"), act:sum("act"), des:sum("des"), rem:last == null ? remInicial(C) : last, pct:va > 0 ? vd / va : null } };
 }
+const fmtPct = p => p == null ? "—" : Math.round(p * 100) + "%";
+const pctCls = p => p == null ? "" : p >= 0.95 ? "ok" : p >= 0.8 ? "mid" : "low";
+const pctCell = p => p == null ? "" : `<span class="pctb ${pctCls(p)}"><i style="width:${Math.min(100, Math.round(p * 100))}%"></i><b>${fmtPct(p)}</b></span>`;
 function acumKPIs(A){
   const k = (lbl, v, cls) => `<div class="kpi${cls ? " " + cls : ""}"><small>${lbl}</small><b>${fmtN(v)}</b></div>`;
-  return k("Cupos", A.tot.cupos) + k("Borrados", A.tot.borr, "neg") + k("Activados", A.tot.act) + k("Descargados", A.tot.des) + k("Remanente", A.tot.rem, "rem");
+  return k("Cupos", A.tot.cupos) + k("Borrados", A.tot.borr, "neg") + k("Activados", A.tot.act) + k("Descargados", A.tot.des)
+    + `<div class="kpi pct ${pctCls(A.tot.pct)}" title="Descargados ÷ activados, de los días con descargados cargados"><small>Cumplimiento</small><b>${fmtPct(A.tot.pct)}</b></div>` + k("Remanente", A.tot.rem, "rem");
 }
 function acumBody(C, A){
   const fer = C.feriados, s = n => n == null ? "" : fmtN(n), neg = n => n != null && n < 0 ? ' style="color:var(--danger,#c0392b)"' : "";
   return A.rows.map(r => `<tr class="${fer[r.d] ? "ferrow" : ""}"><td style="white-space:nowrap"><b>${DIAS_C[r.d]}</b> ${fmtDs(r.fecha)}</td><td class="n hm">${fmtN(r.cupos)}</td><td class="n bq hm">${r.borr ? fmtN(r.borr) : "0"}</td><td class="n"><b>${fmtN(r.act)}</b></td>
     <td style="width:96px"><input class="in num" data-o="${C.weekStart}" data-f="descargados" data-i="${r.d}" value="${esc(C.descargados[r.d])}" placeholder="—" inputmode="numeric" autocomplete="off" aria-label="Descargados ${DIAS[r.d]}"></td>
-    <td class="n" id="ard-${r.d}"${neg(r.rd)}>${s(r.rd)}</td><td class="n" id="ara-${r.d}"${neg(r.ra)}><b>${s(r.ra)}</b></td></tr>`).join("");
+    <td class="n" id="apc-${r.d}">${pctCell(r.pct)}</td><td class="n" id="ard-${r.d}"${neg(r.rd)}>${s(r.rd)}</td><td class="n" id="ara-${r.d}"${neg(r.ra)}><b>${s(r.ra)}</b></td></tr>`).join("");
 }
 function acumHTML(C){
   ensurePrevRem(); REG.set(C.weekStart, C);
   const A = acumRows(C), auto = PREV_REM[C.weekStart];
   return `<section class="card exp acum" id="acum"><div class="card-h"><b>Acumulado de camiones</b><span class="muted" style="font-size:.84rem">Cupos y borrados salen solos del cuadro; cargá los descargados de cada día.</span></div>
     <div class="card-b"><div class="kpis" id="acumKpi">${acumKPIs(A)}</div>
-    <div class="tw"><table class="et"><thead><tr><th>Fecha</th><th class="n hm">Cupos</th><th class="n hm">Borrados</th><th class="n">Activados</th><th class="n">Descargados</th><th class="n">Rem. del día</th><th class="n">Rem. acum.</th></tr></thead>
+    <div class="tw"><table class="et"><thead><tr><th>Fecha</th><th class="n hm">Cupos</th><th class="n hm">Borrados</th><th class="n">Activados</th><th class="n">Descargados</th><th class="n" title="Descargados ÷ activados">Cumplim.</th><th class="n">Rem. del día</th><th class="n">Rem. acum.</th></tr></thead>
       <tbody id="acumBody">${acumBody(C, A)}</tbody></table></div>
     <label class="remant">Viene de la semana anterior <input class="in num" data-o="${C.weekStart}" data-f="remAnterior" value="${esc(C.remAnterior)}" placeholder="${auto == null ? "…" : fmtN(auto)}" inputmode="numeric" autocomplete="off" aria-label="Remanente de la semana anterior">
       <small>${trim(C.remAnterior) ? "cargado a mano" : auto == null ? "buscando…" : "calculado de la semana " + semanaNro(addDays(C.weekStart, -7)) + " (escribí otro número para corregirlo)"}</small></label></div></section>`;
@@ -1212,7 +1226,7 @@ function refreshAcum(){
   k.innerHTML = acumKPIs(A);
   const a = document.activeElement;
   if (a && b.contains(a)){ // no rehacer la fila en la que se está escribiendo
-    A.rows.forEach(r => { const rd = $("ard-" + r.d), ra = $("ara-" + r.d); if (rd){ rd.textContent = r.rd == null ? "" : fmtN(r.rd); rd.style.color = r.rd < 0 ? "var(--danger,#c0392b)" : ""; } if (ra){ ra.innerHTML = r.ra == null ? "" : `<b>${fmtN(r.ra)}</b>`; ra.style.color = r.ra < 0 ? "var(--danger,#c0392b)" : ""; } });
+    A.rows.forEach(r => { const pc = $("apc-" + r.d); if (pc) pc.innerHTML = pctCell(r.pct); const rd = $("ard-" + r.d), ra = $("ara-" + r.d); if (rd){ rd.textContent = r.rd == null ? "" : fmtN(r.rd); rd.style.color = r.rd < 0 ? "var(--danger,#c0392b)" : ""; } if (ra){ ra.innerHTML = r.ra == null ? "" : `<b>${fmtN(r.ra)}</b>`; ra.style.color = r.ra < 0 ? "var(--danger,#c0392b)" : ""; } });
   } else b.innerHTML = acumBody(C, A);
   const rin = document.querySelector('#acum [data-f="remAnterior"]'), auto = PREV_REM[C.weekStart];
   if (rin){ rin.placeholder = auto == null ? "…" : fmtN(auto); const sm = rin.nextElementSibling; if (sm) sm.textContent = trim(C.remAnterior) ? "cargado a mano" : auto == null ? "buscando…" : "calculado de la semana " + semanaNro(addDays(C.weekStart, -7)) + " (escribí otro número para corregirlo)"; }
@@ -1775,7 +1789,7 @@ function sheetAcumulado(wb, C){
   XL.merge(ws, 1, 2, 1, 9, `ACUMULADO DE CAMIONES · SEMANA ${semanaNro(C.weekStart)} (${fmtDs(C.weekStart)} al ${fmtDs(addDays(C.weekStart, nd - 1))})`, { font:{ name:"Aptos", size:14, bold:true }, fill:"FBE3D6", al:C_CENTER });
   ws.getRow(1).height = 24;
   // Tabla diaria (con fórmulas, como la hoja de cálculo)
-  ["Fecha","Cupos","Borrados","Activados","Descargados","Remanente del día","Remanente acumulado"].forEach((t, i) => XL.put(ws, 3, i + 2, t, H));
+  ["Fecha","Cupos","Borrados","Activados","Descargados","Remanente del día","Remanente acumulado","Cumplimiento"].forEach((t, i) => XL.put(ws, 3, i + 2, t, H));
   ws.getRow(3).height = 30;
   XL.put(ws, 4, 2, "Anterior", { font:{ name:"Aptos", size:10, italic:true }, al:{ horizontal:"center" } });
   XL.put(ws, 4, 8, remInicial(C), B11);
@@ -1787,16 +1801,18 @@ function sheetAcumulado(wb, C){
     XL.put(ws, r, 4, x.borr, { font:{ name:"Aptos", size:11, color:{ argb:"FFC00000" } }, al:A11.al, fill:fer });
     XL.put(ws, r, 5, { formula:`C${r}-D${r}`, result:x.act }, Object.assign({ fill:fer }, B11));
     if (x.rd != null){
-      XL.put(ws, r, 6, x.des, Object.assign({ fill:fer }, A11));
+      XL.put(ws, r, 6, x.tiene ? x.des : undefined, Object.assign({ fill:fer }, A11));
       XL.put(ws, r, 7, { formula:`E${r}-F${r}`, result:x.rd }, Object.assign({ fill:fer }, A11));
       XL.put(ws, r, 8, { formula:`H${r - 1}+G${r}`, result:x.ra }, Object.assign({ fill:fer }, B11));
-    } else for (let c = 6; c <= 8; c++) XL.put(ws, r, c, undefined, { fill:fer });
+      XL.put(ws, r, 9, { formula:`IF(AND(E${r}>0,F${r}<>""),F${r}/E${r},"")`, result:x.pct == null ? "" : x.pct }, Object.assign({ fill:fer, fmt:"0%" }, B11));
+    } else for (let c = 6; c <= 9; c++) XL.put(ws, r, c, undefined, { fill:fer });
     r++;
   });
   XL.put(ws, r, 2, "TOTAL", B11);
   [3, 4, 5, 6].forEach(c => { const col = XL.col(c); XL.put(ws, r, c, { formula:`SUM(${col}${r1}:${col}${r - 1})`, result:[A.tot.cupos, A.tot.borr, A.tot.act, A.tot.des][c - 3] }, Object.assign({ fill:"C2F1C8" }, B11)); });
   XL.put(ws, r, 8, A.tot.rem, Object.assign({ fill:"C2F1C8" }, B11));
-  XL.grid(ws, 3, 2, r, 8); XL.box(ws, 3, 2, r, 8, XL.med);
+  XL.put(ws, r, 9, A.tot.pct == null ? "" : A.tot.pct, Object.assign({ fill:"C2F1C8", fmt:"0%" }, B11));
+  XL.grid(ws, 3, 2, r, 9); XL.box(ws, 3, 2, r, 9, XL.med);
   if (!list.length) return;
   // Detalle de borrados
   r += 2;
