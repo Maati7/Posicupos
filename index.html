@@ -212,6 +212,40 @@ table.et tfoot td{font-weight:700;background:var(--surface-2);padding:8px 6px;bo
 .pctb i{display:block;height:6px;width:0;max-width:44px;border-radius:3px;background:currentColor;opacity:.35}
 .pctb.ok{color:#1E8E3E}.pctb.mid{color:#B26A00}.pctb.low{color:var(--danger,#c0392b)}
 .pctb{min-width:86px}.pctb i{flex:0 0 auto}
+.dtabs{display:flex;gap:6px;overflow-x:auto;margin:4px 0 10px;padding-bottom:2px}
+.dtab{flex:1 0 74px;border:1px solid var(--line);background:var(--surface);border-radius:10px;padding:6px 8px;text-align:left;cursor:pointer;color:inherit;font:inherit}
+.dtab b{display:block;font-size:.84rem}
+.dtab small{font-size:.76rem;font-weight:700;color:var(--muted)}
+.dtab small.ok{color:#1E8E3E}.dtab small.mid{color:#B26A00}.dtab small.low{color:var(--danger,#c0392b)}
+.dtab.today{border-color:var(--accent)}
+.dtab.fer{background:var(--feriado-soft)}
+.dtab.on{background:var(--accent);border-color:var(--accent);color:#fff}
+.dtab.on small{color:#fff !important}
+.dgrid td.w{width:92px}
+.dgrid td.w input{background:var(--surface-2,rgba(127,127,127,.07));border-radius:6px}
+.dgrid tr.ghead,.dgrid .mcup,.dgrid .mgen{display:none}
+@media (max-width:640px){
+  .dgrid .dexp,.dgrid .mh,.dgrid .dsk{display:none}
+  .dgrid tr.ghead{display:table-row}
+  .dgrid tr.ghead td{font-weight:800;padding-top:12px;border-top:2px solid var(--line)}
+  .dgrid tr.gstart td{border-top:0}
+  .dgrid .mcup{display:block;font-size:.72rem;color:var(--muted)}
+  .dgrid .mgen{display:inline;font-weight:700;color:var(--text,inherit)}
+  .dgrid td.w{width:74px}.dgrid td.w input{width:64px}
+  .dtab{flex-basis:64px}
+}
+.dgrid td.w input{text-align:right}
+.dgrid tr.gstart td,.wexp tr.gstart td{border-top:2px solid var(--line)}
+.dgrid td.dexp,.wexp td.dexp{white-space:nowrap}
+.dgrid tr.sub td{font-size:.84rem;color:var(--muted);background:var(--surface-2,transparent)}
+.dgrid tr.gen td{background:var(--surface-2,transparent)}
+.dgrid tfoot td{font-weight:700}
+.acum .subh{margin:16px 4px 6px;font-size:.78rem;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:var(--muted)}
+.acum table.wk tbody tr{cursor:pointer}
+.acum table.wk tr.selrow td{background:color-mix(in srgb,var(--accent) 10%,transparent)}
+.wexp{margin:14px 4px 0}
+.wexp summary{cursor:pointer;font-weight:700;font-size:.9rem;margin-bottom:6px}
+.wexp small{display:block;margin-top:6px}
 .acum .bq{color:var(--danger,#c0392b);font-weight:700}
 .acum tr.ferrow td{background:var(--feriado-soft)}
 .remant{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:10px 4px 2px;font-size:.86rem;font-weight:600}
@@ -581,8 +615,7 @@ const newVessel = () => ({ id:uid(), buque:"", estado:"", tipo:"Exportación", e
   draft:"", fumiga:"", coordina:"", holds:Array(HOLDS).fill(""), oculto:false });
 const newUnit = name => ({ id:uid(), name:name || "UNIDAD", note:"", vessels:[] });
 const newWagon = () => { const r = { id:uid() }; WAGON_COLS.forEach(c => r[c.key] = ""); return r; };
-const newProduct = name => ({ id:uid(), name:name || "", values:Array(7).fill(""), nota:"" });
-const newBorr = d => ({ id:uid(), d:String(d ?? 0), hora:"", acum:"", exp:"", prod:"", cant:"", nota:"" });
+const newProduct = name => ({ id:uid(), name:name || "", values:Array(7).fill(""), nota:"", borr:Array(7).fill(""), des:Array(7).fill("") });
 const newExp = name => ({ id:uid(), name:name || "", products:[newProduct()], inactivo:false, aparte:false });
 
 function fixBuques(o, date){
@@ -611,19 +644,28 @@ function fixVagones(o, date){
     .filter(r => WAGON_COLS.some(c => trim(r[c.key])));
   return o;
 }
+const arr7 = a => Array.from({ length:7 }, (_, i) => (a && a[i] != null) ? String(a[i]) : "");
 function fixCupos(o, week){
   o = o && typeof o === "object" ? o : {};
   o.weekStart = week;
   o.exportadores = (o.exportadores || []).map(e => {
     const n = Object.assign(newExp(), e, { id: e.id || uid() });
     n.products = (e.products || []).map(p => Object.assign(newProduct(), p, {
-      id: p.id || uid(), values: Array.from({ length:7 }, (_, i) => (p.values && p.values[i] != null) ? String(p.values[i]) : "")
+      id: p.id || uid(), values: arr7(p.values), borr: arr7(p.borr), des: arr7(p.des)
     }));
     if (!n.products.length) n.products = [newProduct()];
     return n;
   }).filter(e => trim(e.name) || e.products.some(p => trim(p.name) || p.values.some(v => trim(v))));
-  o.borrados = (Array.isArray(o.borrados) ? o.borrados : []).map(b => Object.assign(newBorr(), b, { id: b.id || uid(), d: String(b.d ?? 0) }));
-  o.descargados = Array.from({ length:7 }, (_, i) => (o.descargados && o.descargados[i] != null) ? String(o.descargados[i]) : "");
+  o.descargados = arr7(o.descargados); // descargados "sin asignar" del día
+  o.borrGen = arr7(o.borrGen);         // borrados "sin asignar" del día
+  // Registros de borrados del formato anterior (lista con hora): pasan al cuadro del día
+  (Array.isArray(o.borrados) ? o.borrados : []).forEach(b => {
+    const n = num(b.cant), d = +b.d || 0; if (!n) return;
+    const ex = trim(b.exp) && o.exportadores.find(e => trim(e.name).toUpperCase() === trim(b.exp).toUpperCase());
+    const p = ex && trim(b.prod) && ex.products.find(p => prodKey(p.name) === prodKey(b.prod));
+    if (p) p.borr[d] = String(num(p.borr[d]) + n); else o.borrGen[d] = String(num(o.borrGen[d]) + n);
+  });
+  delete o.borrados;
   o.remAnterior = o.remAnterior != null ? String(o.remAnterior) : "";
   o.feriados = Array.from({ length:7 }, (_, i) => !!(o.feriados && o.feriados[i]));
   o.domingo = !!o.domingo || o.exportadores.some(e => e.products.some(p => num(p.values[6])));
@@ -1154,102 +1196,170 @@ function prodAgg(C){
   return [...map.values()];
 }
 
-// Cupos borrados (por hora, según el acumulado de camiones)
-const fmtHora = v => { const m = String(v || "").trim().match(/^(\d{1,2})[:.,hH ]?(\d{2})?$/); if (!m) return String(v || "").trim(); const h = +m[1], mi = +(m[2] || 0); return h < 24 && mi < 60 ? String(h).padStart(2, "0") + ":" + String(mi).padStart(2, "0") : String(v).trim(); };
-const borrList = C => C.borrados.filter(b => num(b.cant) || trim(b.exp) || trim(b.prod) || trim(b.hora) || num(b.acum));
-const borrSorted = C => C.borrados.map((b, i) => ({ b, i })).sort((x, y) => (+x.b.d - +y.b.d) || (fmtHora(x.b.hora) || "99").localeCompare(fmtHora(y.b.hora) || "99") || x.i - y.i).map(x => x.b);
-function borrPorDia(C){ const t = Array(7).fill(0); C.borrados.forEach(b => t[+b.d] += num(b.cant)); return t; }
-function borrGroup(C, f){ const m = new Map(); C.borrados.forEach(b => { const n = num(b.cant); if (!n) return; const k = (f === "prod" ? prodKey(b[f]) : trim(b[f]).toUpperCase()) || "Todos"; m.set(k, (m.get(k) || 0) + n); }); return [...m.entries()].sort((a, b) => b[1] - a[1]); }
-function borrFootHTML(C){
-  const nd = nDays(C), t = borrPorDia(C), tot = t.slice(0, nd).reduce((a, b) => a + b, 0);
-  const chips = (arr) => arr.map(([k, n]) => `<span class="bchip"><b>${fmtN(n)}</b> ${esc(k)}</span>`).join("") || `<span class="muted">—</span>`;
-  return `<div class="bfoot"><div><small>Por día</small>${Array.from({ length:nd }, (_, d) => `<span class="bchip${t[d] ? "" : " z"}">${DIAS_C[d]} <b>${fmtN(t[d])}</b></span>`).join("")}<span class="bchip tot">Semana <b>${fmtN(tot)}</b></span></div>
-    <div><small>Por exportador</small>${chips(borrGroup(C, "exp"))}</div><div><small>Por cereal</small>${chips(borrGroup(C, "prod"))}</div></div>`;
+/* ----- Cuadro del día: por exportador y cereal se anotan borrados y descargados ----- */
+const fmtPct = p => p == null ? "—" : Math.round(p * 100) + "%";
+const pctCls = p => p == null ? "" : p >= 0.95 ? "ok" : p >= 0.8 ? "mid" : "low";
+const pctCell = p => p == null ? "" : `<span class="pctb ${pctCls(p)}"><i style="width:${Math.min(100, Math.round(p * 100) * .44)}px"></i><b>${fmtPct(p)}</b></span>`;
+const has = v => trim(v) !== "";
+const mainExps = C => expActive(C).filter(e => !e.aparte);
+// Filas de un día: cada producto de cada exportador (los que tienen cupo ese día o algo anotado)
+function dayRows(C, d){
+  return mainExps(C).map(e => ({ e, rows:e.products.filter(p => num(p.values[d]) || has(p.borr[d]) || has(p.des[d])).map(p => {
+    const cupos = num(p.values[d]), borr = num(p.borr[d]), act = cupos - borr, des = num(p.des[d]), tiene = has(p.des[d]);
+    return { p, cupos, borr, act, des, tiene, pct:tiene && act > 0 ? des / act : null, rem:act - des };
+  }) })).filter(g => g.rows.length);
 }
-/* ----- Acumulado de camiones: cupos − borrados = activados; activados − descargados = remanente ----- */
-const PREV_REM = {}; // remanente con que cerró la semana anterior, calculado (por semana)
+function sumRows(rows){
+  const t = { cupos:0, borr:0, act:0, des:0, tiene:false, ta:0, td:0 };
+  rows.forEach(r => { t.cupos += r.cupos; t.borr += r.borr; t.act += r.act; t.des += r.des; if (r.tiene){ t.tiene = true; t.ta += r.act; t.td += r.des; } });
+  t.rem = t.act - t.des; t.pct = t.ta > 0 ? t.td / t.ta : null; return t;
+}
+// Totales del día (incluye la fila "Sin asignar")
+function dayTot(C, d){
+  const t = sumRows(dayRows(C, d).flatMap(g => g.rows));
+  const gb = num(C.borrGen[d]), gd = num(C.descargados[d]);
+  t.borr += gb; t.act -= gb; t.des += gd;
+  if (has(C.descargados[d])){ t.tiene = true; t.td += gd; }
+  if (t.tiene){ t.ta = t.act; t.td = t.des; } // con algo descargado, el % del día es sobre todo lo activado
+  t.rem = t.act - t.des; t.pct = t.tiene && t.act > 0 ? t.des / t.act : null;
+  return t;
+}
+function borrPorDia(C){ return Array.from({ length:7 }, (_, d) => d < nDays(C) ? dayTot(C, d).borr : 0); }
 function cuposDia(C){ const nd = nDays(C), t = Array(nd).fill(0); prodAgg(C).forEach(a => a.t.forEach((x, i) => t[i] += x)); return t; }
-// Remanente final de una semana guardada (solo un nivel: la anterior de esa no se busca)
+
+/* ----- Acumulado de la semana ----- */
+const PREV_REM = {};
 function remFinal(o){
   if (!o || !o.weekStart) return 0;
   return acumRows(fixCupos(JSON.parse(JSON.stringify(o)), o.weekStart)).tot.rem;
 }
 let prevRemFor = null;
 function ensurePrevRem(){
-  const w = S.week; if (prevRemFor === w) return; // se vuelve a calcular cada vez que se entra a la semana
+  const w = S.week; if (prevRemFor === w) return;
   prevRemFor = w; if (!(w in PREV_REM)) PREV_REM[w] = null;
   loadJSON(keyC(addDays(w, -7))).then(o => { PREV_REM[w] = o ? remFinal(o) : 0; if (S.sec === "cupos" && S.week === w) refreshAcum(); }).catch(() => {});
 }
-const remInicial = C => trim(C.remAnterior) ? num(C.remAnterior) : (PREV_REM[C.weekStart] || 0);
+const remInicial = C => has(C.remAnterior) ? num(C.remAnterior) : (PREV_REM[C.weekStart] || 0);
 function acumRows(C){
-  const nd = nDays(C), cu = cuposDia(C), bd = borrPorDia(C), today = todayISO();
+  const nd = nDays(C), today = todayISO();
   let acc = remInicial(C), last = null;
   const rows = Array.from({ length:nd }, (_, d) => {
-    const fecha = addDays(C.weekStart, d), act = cu[d] - bd[d], des = num(C.descargados[d]);
-    const vivo = trim(C.descargados[d]) !== "" || fecha <= today; // los días que vienen no suman hasta que tengan descargados
+    const fecha = addDays(C.weekStart, d), t = dayTot(C, d);
+    const vivo = t.tiene || fecha <= today; // los días que vienen no suman hasta que tengan descargados
     let rd = null, ra = null;
-    let pct = null;
-    if (vivo){ rd = act - des; acc += rd; ra = acc; last = ra; const tiene = trim(C.descargados[d]) !== ""; if (tiene && act > 0) pct = des / act; }
-    return { d, fecha, cupos:cu[d], borr:bd[d], act, des, rd, ra, pct, tiene:trim(C.descargados[d]) !== "" };
+    if (vivo){ rd = t.rem; acc += rd; ra = acc; last = ra; }
+    return { d, fecha, cupos:t.cupos, borr:t.borr, act:t.act, des:t.des, rd, ra, pct:t.pct, tiene:t.tiene };
   });
   const sum = k => rows.reduce((a, r) => a + r[k], 0);
   const vivos = rows.filter(r => r.tiene), va = vivos.reduce((a, r) => a + r.act, 0), vd = vivos.reduce((a, r) => a + r.des, 0);
   return { rows, tot:{ cupos:sum("cupos"), borr:sum("borr"), act:sum("act"), des:sum("des"), rem:last == null ? remInicial(C) : last, pct:va > 0 ? vd / va : null } };
 }
-const fmtPct = p => p == null ? "—" : Math.round(p * 100) + "%";
-const pctCls = p => p == null ? "" : p >= 0.95 ? "ok" : p >= 0.8 ? "mid" : "low";
-const pctCell = p => p == null ? "" : `<span class="pctb ${pctCls(p)}"><i style="width:${Math.min(100, Math.round(p * 100))}%"></i><b>${fmtPct(p)}</b></span>`;
+// Semana por exportador y cereal (solo días hasta hoy o con descargados)
+function weekByExp(C){
+  const nd = nDays(C), today = todayISO(), m = new Map();
+  for (let d = 0; d < nd; d++){
+    const vivo = dayTot(C, d).tiene || addDays(C.weekStart, d) <= today;
+    dayRows(C, d).forEach(g => g.rows.forEach(r => {
+      const k = (trim(g.e.name) || "Sin nombre") + "\u0000" + (prodKey(r.p.name) || "—");
+      if (!m.has(k)) m.set(k, { exp:trim(g.e.name) || "Sin nombre", prod:prodKey(r.p.name) || "—", rows:[], rem:0 });
+      const x = m.get(k); x.rows.push(r); if (vivo) x.rem += r.rem;
+    }));
+  }
+  return [...m.values()].map(x => Object.assign(sumRows(x.rows), { exp:x.exp, prod:x.prod, rem:x.rem }));
+}
 function acumKPIs(A){
   const k = (lbl, v, cls) => `<div class="kpi${cls ? " " + cls : ""}"><small>${lbl}</small><b>${fmtN(v)}</b></div>`;
   return k("Cupos", A.tot.cupos) + k("Borrados", A.tot.borr, "neg") + k("Activados", A.tot.act) + k("Descargados", A.tot.des)
     + `<div class="kpi pct ${pctCls(A.tot.pct)}" title="Descargados ÷ activados, de los días con descargados cargados"><small>Cumplimiento</small><b>${fmtPct(A.tot.pct)}</b></div>` + k("Remanente", A.tot.rem, "rem");
 }
+function acDay(C){
+  if (S.acWeek !== C.weekStart){ S.acWeek = C.weekStart; const ti = Math.round((dOf(todayISO()) - dOf(C.weekStart)) / 86400000); S.acDay = ti >= 0 && ti < nDays(C) ? ti : 0; }
+  if (S.acDay >= nDays(C)) S.acDay = 0;
+  return S.acDay;
+}
+function dayTabsHTML(C){
+  const nd = nDays(C), sel = acDay(C), today = todayISO();
+  return Array.from({ length:nd }, (_, d) => { const t = dayTot(C, d), f = addDays(C.weekStart, d);
+    return `<button type="button" class="dtab${d === sel ? " on" : ""}${f === today ? " today" : ""}${C.feriados[d] ? " fer" : ""}" data-act="acDay" data-d="${d}"><b>${DIAS_C[d]} ${fmtDs(f).slice(0, 5)}</b><small id="dtp-${d}" class="${pctCls(t.pct)}">${t.tiene ? fmtPct(t.pct) : t.borr ? "−" + fmtN(t.borr) : "&nbsp;"}</small></button>`; }).join("");
+}
+const neg = n => n < 0 ? ' style="color:var(--danger,#c0392b)"' : "";
+function cellsHTML(id, t){ // celdas calculadas: activados · % · remanente
+  return { act:`<td class="n mh" id="${id}-a"><b>${fmtN(t.act)}</b></td>`, pct:`<td class="n" id="${id}-p">${pctCell(t.pct)}</td>`, rem:`<td class="n mh" id="${id}-r"${neg(t.rem)}>${t.tiene ? fmtN(t.rem) : ""}</td>` };
+}
+function dayGridHTML(C){
+  const d = acDay(C), groups = dayRows(C, d), T = dayTot(C, d);
+  const inp = (o, f, v, lbl, cls) => `<input class="in num${cls ? " " + cls : ""}" data-o="${o}" data-f="${f}" data-i="${d}" value="${esc(v)}" placeholder="—" inputmode="numeric" autocomplete="off" aria-label="${lbl}">`;
+  let body = "";
+  groups.forEach(g => {
+    body += `<tr class="ghead"><td colspan="8">${esc(trim(g.e.name) || "Sin nombre")}</td></tr>`;
+    g.rows.forEach((r, i) => { reg(r.p); const c = cellsHTML("dg-" + r.p.id, r), pc = prodColor(r.p.name);
+      body += `<tr${i === 0 ? ' class="gstart"' : ""}><td class="dexp">${i === 0 ? `<b>${esc(trim(g.e.name) || "Sin nombre")}</b>` : ""}</td>
+        <td><span class="pdot" style="--pc:${pc || "var(--muted)"}"></span>${esc(prodKey(r.p.name) || "—")}<small class="mcup">${fmtN(r.cupos)} cupos</small></td><td class="n mh">${fmtN(r.cupos)}</td>
+        <td class="w">${inp(r.p.id, "borr", r.p.borr[d], "Borrados " + g.e.name + " " + r.p.name, "bq")}</td>${c.act}
+        <td class="w">${inp(r.p.id, "des", r.p.des[d], "Descargados " + g.e.name + " " + r.p.name)}</td>${c.pct}${c.rem}</tr>`; });
+    if (g.rows.length > 1){ const t = sumRows(g.rows), c = cellsHTML("dge-" + g.e.id, t);
+      body += `<tr class="sub"><td></td><td>Total ${esc(trim(g.e.name))}</td><td class="n mh">${fmtN(t.cupos)}</td><td class="n bq" id="dge-${g.e.id}-b">${fmtN(t.borr)}</td>${c.act}<td class="n" id="dge-${g.e.id}-d">${fmtN(t.des)}</td>${c.pct}${c.rem}</tr>`; }
+  });
+  REG.set(C.weekStart, C);
+  body += `<tr class="gstart gen"><td class="dexp"><b>Sin asignar</b></td><td class="muted" style="font-size:.8rem"><span class="mgen">Sin asignar</span><span class="dsk">a todos / sin detalle</span></td><td class="mh"></td>
+    <td class="w">${inp(C.weekStart, "borrGen", C.borrGen[d], "Borrados sin asignar", "bq")}</td><td class="mh"></td><td class="w">${inp(C.weekStart, "descargados", C.descargados[d], "Descargados sin asignar")}</td><td></td><td class="mh"></td></tr>`;
+  const c = cellsHTML("dgt", T);
+  const foot = `<tr><td class="dexp">Total del día</td><td><span class="mgen">Total del día</span></td><td class="n mh">${fmtN(T.cupos)}</td><td class="n bq" id="dgt-b">${fmtN(T.borr)}</td>${c.act}<td class="n" id="dgt-d">${fmtN(T.des)}</td>${c.pct}${c.rem}</tr>`;
+  return `<div class="tw"><table class="et dgrid"><thead><tr><th class="dexp">Exportador</th><th>Cereal</th><th class="n mh">Cupos</th><th class="n">Borrados</th><th class="n mh">Activados</th><th class="n">Descargados</th><th class="n">Cumplim.</th><th class="n mh">Remanente</th></tr></thead>
+    <tbody>${groups.length ? "" : `<tr><td colspan="8" class="empty-note" style="padding:12px">No hay cupos cargados para el ${DIAS[d].toLowerCase()}.</td></tr>`}${body}</tbody><tfoot>${foot}</tfoot></table></div>`;
+}
 function acumBody(C, A){
-  const fer = C.feriados, s = n => n == null ? "" : fmtN(n), neg = n => n != null && n < 0 ? ' style="color:var(--danger,#c0392b)"' : "";
-  return A.rows.map(r => `<tr class="${fer[r.d] ? "ferrow" : ""}"><td style="white-space:nowrap"><b>${DIAS_C[r.d]}</b> ${fmtDs(r.fecha)}</td><td class="n hm">${fmtN(r.cupos)}</td><td class="n bq hm">${r.borr ? fmtN(r.borr) : "0"}</td><td class="n"><b>${fmtN(r.act)}</b></td>
-    <td style="width:96px"><input class="in num" data-o="${C.weekStart}" data-f="descargados" data-i="${r.d}" value="${esc(C.descargados[r.d])}" placeholder="—" inputmode="numeric" autocomplete="off" aria-label="Descargados ${DIAS[r.d]}"></td>
-    <td class="n" id="apc-${r.d}">${pctCell(r.pct)}</td><td class="n" id="ard-${r.d}"${neg(r.rd)}>${s(r.rd)}</td><td class="n" id="ara-${r.d}"${neg(r.ra)}><b>${s(r.ra)}</b></td></tr>`).join("");
+  const s = n => n == null ? "" : fmtN(n), sel = acDay(C);
+  return A.rows.map(r => `<tr class="${C.feriados[r.d] ? "ferrow" : ""}${r.d === sel ? " selrow" : ""}" data-act="acDay" data-d="${r.d}" role="button" tabindex="0" title="Ver el cuadro del día"><td style="white-space:nowrap"><b>${DIAS_C[r.d]}</b> ${fmtDs(r.fecha)}</td><td class="n hm">${fmtN(r.cupos)}</td><td class="n bq hm">${fmtN(r.borr)}</td><td class="n"><b>${fmtN(r.act)}</b></td>
+    <td class="n">${r.tiene ? fmtN(r.des) : "—"}</td><td class="n">${pctCell(r.pct)}</td><td class="n"${r.rd != null ? neg(r.rd) : ""}>${s(r.rd)}</td><td class="n"${r.ra != null ? neg(r.ra) : ""}><b>${s(r.ra)}</b></td></tr>`).join("");
+}
+function weekExpHTML(C){
+  const w = weekByExp(C);
+  if (!w.length) return "";
+  return `<details class="wexp"${w.some(x => x.des || x.borr) ? " open" : ""}><summary>Semana por exportador y cereal</summary><div class="tw"><table class="et">
+    <thead><tr><th>Exportador</th><th>Cereal</th><th class="n">Cupos</th><th class="n">Borrados</th><th class="n">Activados</th><th class="n">Descargados</th><th class="n">Cumplim.</th><th class="n">Remanente</th></tr></thead>
+    <tbody>${w.map((x, i) => `<tr${i && w[i - 1].exp === x.exp ? "" : ' class="gstart"'}><td class="dexp">${i && w[i - 1].exp === x.exp ? "" : `<b>${esc(x.exp)}</b>`}</td><td>${esc(x.prod)}</td><td class="n">${fmtN(x.cupos)}</td><td class="n bq">${fmtN(x.borr)}</td><td class="n"><b>${fmtN(x.act)}</b></td><td class="n">${fmtN(x.des)}</td><td class="n">${pctCell(x.pct)}</td><td class="n"${neg(x.rem)}>${fmtN(x.rem)}</td></tr>`).join("")}</tbody></table></div>
+    <small class="muted">El remanente cuenta los días hasta hoy. Lo anotado en "Sin asignar" no entra en esta tabla.</small></details>`;
+}
+function remAntHTML(C){
+  const auto = PREV_REM[C.weekStart];
+  return `${has(C.remAnterior) ? "cargado a mano" : auto == null ? "buscando…" : "calculado de la semana " + semanaNro(addDays(C.weekStart, -7)) + " (escribí otro número para corregirlo)"}`;
 }
 function acumHTML(C){
   ensurePrevRem(); REG.set(C.weekStart, C);
   const A = acumRows(C), auto = PREV_REM[C.weekStart];
-  return `<section class="card exp acum" id="acum"><div class="card-h"><b>Acumulado de camiones</b><span class="muted" style="font-size:.84rem">Cupos y borrados salen solos del cuadro; cargá los descargados de cada día.</span></div>
+  return `<section class="card exp acum" id="acum"><div class="card-h"><b>Acumulado de camiones</b><span class="muted" style="font-size:.84rem">Elegí el día y anotá, por exportador y cereal, lo que se borró y lo que se descargó.</span></div>
     <div class="card-b"><div class="kpis" id="acumKpi">${acumKPIs(A)}</div>
-    <div class="tw"><table class="et"><thead><tr><th>Fecha</th><th class="n hm">Cupos</th><th class="n hm">Borrados</th><th class="n">Activados</th><th class="n">Descargados</th><th class="n" title="Descargados ÷ activados">Cumplim.</th><th class="n">Rem. del día</th><th class="n">Rem. acum.</th></tr></thead>
+    <div class="dtabs" id="dtabs">${dayTabsHTML(C)}</div>
+    <div id="dgrid">${dayGridHTML(C)}</div>
+    <div class="subh">Semana</div>
+    <div class="tw"><table class="et wk"><thead><tr><th>Fecha</th><th class="n hm">Cupos</th><th class="n hm">Borrados</th><th class="n">Activados</th><th class="n">Descargados</th><th class="n" title="Descargados ÷ activados">Cumplim.</th><th class="n">Rem. del día</th><th class="n">Rem. acum.</th></tr></thead>
       <tbody id="acumBody">${acumBody(C, A)}</tbody></table></div>
     <label class="remant">Viene de la semana anterior <input class="in num" data-o="${C.weekStart}" data-f="remAnterior" value="${esc(C.remAnterior)}" placeholder="${auto == null ? "…" : fmtN(auto)}" inputmode="numeric" autocomplete="off" aria-label="Remanente de la semana anterior">
-      <small>${trim(C.remAnterior) ? "cargado a mano" : auto == null ? "buscando…" : "calculado de la semana " + semanaNro(addDays(C.weekStart, -7)) + " (escribí otro número para corregirlo)"}</small></label></div></section>`;
+      <small>${remAntHTML(C)}</small></label>
+    <div id="wexp">${weekExpHTML(C)}</div></div></section>`;
+}
+function setCalc(id, t){
+  const a = $(id + "-a"), p = $(id + "-p"), r = $(id + "-r");
+  if (a) a.innerHTML = `<b>${fmtN(t.act)}</b>`; if (p) p.innerHTML = pctCell(t.pct);
+  if (r){ r.textContent = t.tiene ? fmtN(t.rem) : ""; r.style.color = t.rem < 0 ? "var(--danger,#c0392b)" : ""; }
 }
 function refreshAcum(){
-  const C = S.cupos, A = acumRows(C), k = $("acumKpi"), b = $("acumBody");
-  if (!k || !b) return;
+  const C = S.cupos, k = $("acumKpi"); if (!k) return;
+  const A = acumRows(C), d = acDay(C);
   k.innerHTML = acumKPIs(A);
-  const a = document.activeElement;
-  if (a && b.contains(a)){ // no rehacer la fila en la que se está escribiendo
-    A.rows.forEach(r => { const pc = $("apc-" + r.d); if (pc) pc.innerHTML = pctCell(r.pct); const rd = $("ard-" + r.d), ra = $("ara-" + r.d); if (rd){ rd.textContent = r.rd == null ? "" : fmtN(r.rd); rd.style.color = r.rd < 0 ? "var(--danger,#c0392b)" : ""; } if (ra){ ra.innerHTML = r.ra == null ? "" : `<b>${fmtN(r.ra)}</b>`; ra.style.color = r.ra < 0 ? "var(--danger,#c0392b)" : ""; } });
-  } else b.innerHTML = acumBody(C, A);
+  $("acumBody").innerHTML = acumBody(C, A);
+  const a = document.activeElement, g = $("dgrid");
+  if (a && g.contains(a)){ // no rehacer el cuadro mientras se escribe: se actualizan los números
+    dayRows(C, d).forEach(gr => { gr.rows.forEach(r => setCalc("dg-" + r.p.id, r));
+      if (gr.rows.length > 1){ const t = sumRows(gr.rows); setCalc("dge-" + gr.e.id, t); const b = $(`dge-${gr.e.id}-b`), x = $(`dge-${gr.e.id}-d`); if (b) b.textContent = fmtN(t.borr); if (x) x.textContent = fmtN(t.des); } });
+    const T = dayTot(C, d); setCalc("dgt", T); $("dgt-b").textContent = fmtN(T.borr); $("dgt-d").textContent = fmtN(T.des);
+  } else g.innerHTML = dayGridHTML(C);
+  $("dtabs").innerHTML = dayTabsHTML(C);
+  $("wexp").innerHTML = weekExpHTML(C);
   const rin = document.querySelector('#acum [data-f="remAnterior"]'), auto = PREV_REM[C.weekStart];
-  if (rin){ rin.placeholder = auto == null ? "…" : fmtN(auto); const sm = rin.nextElementSibling; if (sm) sm.textContent = trim(C.remAnterior) ? "cargado a mano" : auto == null ? "buscando…" : "calculado de la semana " + semanaNro(addDays(C.weekStart, -7)) + " (escribí otro número para corregirlo)"; }
-}
-
-function borradosHTML(C){
-  const nd = nDays(C), list = borrSorted(C);
-  const dayOpts = sel => Array.from({ length:nd }, (_, d) => `<option value="${d}"${+sel === d ? " selected" : ""}>${DIAS_C[d]} ${fmtDs(addDays(C.weekStart, d))}</option>`).join("");
-  const rows = list.map(b => { reg(b); const pc = prodColor(b.prod);
-    return `<tr><td><select class="in" data-o="${b.id}" data-f="d" aria-label="Día">${dayOpts(b.d)}</select></td>
-      <td style="min-width:70px"><input class="in hora" data-o="${b.id}" data-f="hora" value="${esc(b.hora)}" placeholder="hh:mm" inputmode="numeric" autocomplete="off" aria-label="Hora"></td>
-      <td style="min-width:80px"><input class="in num" data-o="${b.id}" data-f="acum" value="${esc(b.acum)}" placeholder="0" inputmode="numeric" autocomplete="off" aria-label="Camiones acumulados"></td>
-      <td style="min-width:130px"><input class="in" data-o="${b.id}" data-f="exp" value="${esc(b.exp)}" list="dl-exportador" placeholder="Todos" autocomplete="off" aria-label="Exportador"></td>
-      <td style="min-width:100px"><input class="in prodtxt" data-o="${b.id}" data-f="prod" value="${esc(b.prod)}" list="dl-mercaderia" placeholder="Todos" autocomplete="off"${pc ? ` style="color:${pc}"` : ""} aria-label="Cereal"></td>
-      <td style="min-width:70px"><input class="in num bq" data-o="${b.id}" data-f="cant" value="${esc(b.cant)}" placeholder="0" inputmode="numeric" autocomplete="off" aria-label="Cupos borrados"></td>
-      <td style="min-width:110px"><input class="in" data-o="${b.id}" data-f="nota" value="${esc(b.nota)}" autocomplete="off" aria-label="Nota"></td>
-      <td><button class="x" type="button" data-act="delBorr" data-b="${b.id}" title="Quitar">×</button></td></tr>`; }).join("");
-  return `<section class="card exp borr" id="borr"><div class="card-h"><b>Cupos borrados</b><span class="muted" style="font-size:.84rem">Cuántos se borraron, a qué hora y con cuántos camiones acumulados. Exportador o cereal vacío = a todos.</span></div>
-    <div class="card-b">${rows ? `<div class="tw"><table class="et">
-      <thead><tr><th>Día</th><th>Hora</th><th class="n">Camiones acum.</th><th>Exportador</th><th>Cereal</th><th class="n">Borrados</th><th>Nota</th><th></th></tr></thead>
-      <tbody>${rows}</tbody></table></div>` : `<div class="empty-note" style="padding:6px 4px 10px">Sin cupos borrados esta semana.</div>`}
-    <button class="addline" type="button" data-act="addBorr" style="margin:6px 4px 0">+ Borrado</button>
-    <div id="borrFoot">${borrList(C).length ? borrFootHTML(C) : ""}</div></div></section>`;
+  if (rin){ rin.placeholder = auto == null ? "…" : fmtN(auto); const sm = rin.nextElementSibling; if (sm) sm.textContent = remAntHTML(C); }
+  const bd = borrPorDia(C); bd.forEach((n, i) => { const t = $("btag-" + i); if (t){ t.hidden = !n; t.textContent = "−" + fmtN(n); } });
 }
 
 function cuposHTML(){
@@ -1269,7 +1379,6 @@ function cuposHTML(){
   if (ina.length) h += `<div class="inactivos"><span>Sin cupos esta semana:</span>${ina.map(e => { reg(e); return `<button type="button" data-act="activar" data-e="${e.id}" title="Volver a activar">${esc(e.name || "sin nombre")} ↺</button>`; }).join("")}</div>`;
   h += `<div class="seclabel">Resumen de la semana</div><div id="cupSummary">${summaryHTML(C)}</div>`;
   h += `<div class="seclabel">Acumulado de camiones</div>${acumHTML(C)}`;
-  h += `<div class="seclabel">Cupos borrados</div>${borradosHTML(C)}`;
   if (ap.length) h += `<div class="seclabel">Aparte (no suman en el resumen)</div><div class="exgrid">${ap.map((e, i) => expHTML(e, nd, i, ap.length)).join("")}</div>`;
   return h;
 }
@@ -1338,25 +1447,10 @@ function refreshCupos(el){
   }
   const s = $("cupSummary"); if (s) s.innerHTML = summaryHTML(C);
   refreshAcum();
-  if (el.closest("#borr")){
-    const f = $("borrFoot"); if (f) f.innerHTML = borrList(C).length ? borrFootHTML(C) : "";
-    const bd = borrPorDia(C); bd.forEach((n, i) => { const t = $("btag-" + i); if (t){ t.hidden = !n; t.textContent = "−" + fmtN(n); } });
-  }
 }
 const expById = id => S.cupos.exportadores.find(e => e.id === id);
 const ACT_C = {
-  addBorr(){
-    const C = S.cupos, nd = nDays(C), ti = Math.round((dOf(todayISO()) - dOf(C.weekStart)) / 86400000);
-    const last = C.borrados[C.borrados.length - 1];
-    const b = newBorr(ti >= 0 && ti < nd ? ti : last ? last.d : 0);
-    const h = new Date(); b.hora = String(h.getHours()).padStart(2, "0") + ":" + String(h.getMinutes()).padStart(2, "0");
-    C.borrados.push(b); scheduleSave("cupos"); rerender(`[data-o="${b.id}"][data-f="acum"]`);
-  },
-  delBorr(el){
-    const C = S.cupos, b = C.borrados.find(x => x.id === el.dataset.b); if (!b) return;
-    if (num(b.cant) && !confirm("¿Quitar este registro de cupos borrados?")) return;
-    C.borrados = C.borrados.filter(x => x !== b); scheduleSave("cupos"); rerender();
-  },
+  acDay(el){ S.acDay = +el.dataset.d; const C = S.cupos; $("dgrid").innerHTML = dayGridHTML(C); $("dtabs").innerHTML = dayTabsHTML(C); $("acumBody").innerHTML = acumBody(C, acumRows(C)); },
   feriado(el){ const i = +el.dataset.i; S.cupos.feriados[i] = !S.cupos.feriados[i]; scheduleSave("cupos"); rerender(); },
   domingo(el){ S.cupos.domingo = el.checked; scheduleSave("cupos"); rerender(); },
   addExp(){ const e = newExp(""); S.cupos.exportadores.push(e); scheduleSave("cupos"); rerender(`[data-o="${e.id}"][data-f="name"]`); },
@@ -1779,10 +1873,10 @@ async function downloadWB(wb, filename){
   setTimeout(() => URL.revokeObjectURL(a.href), 4000);
 }
 function sheetAcumulado(wb, C){
-  const nd = nDays(C), list = borrSorted(C).filter(b => num(b.cant) || num(b.acum)), A = acumRows(C);
-  if (!list.length && !A.tot.des && !A.tot.borr) return;
+  const nd = nDays(C), A = acumRows(C);
+  if (!A.rows.some(x => x.tiene) && !A.tot.borr) return;
   const ws = wb.addWorksheet("ACUMULADO SEM " + semanaNro(C.weekStart), { views:[{ showGridLines:false }], pageSetup:{ orientation:"landscape", fitToPage:true, fitToWidth:1, fitToHeight:0 } });
-  const W = [12, 10, 8, 14, 22, 14, 12, 30]; W.forEach((w, i) => ws.getColumn(i + 2).width = w); ws.getColumn(1).width = 2;
+  const W = [12, 16, 12, 12, 13, 15, 15, 15]; W.forEach((w, i) => ws.getColumn(i + 2).width = w); ws.getColumn(1).width = 2;
   const H = { font:{ name:"Aptos", size:11, bold:true, color:{ argb:"FFFFFFFF" } }, fill:"215F9A", al:C_CENTER };
   const A11 = { font:{ name:"Aptos", size:11 }, al:{ horizontal:"center", vertical:"middle" } };
   const B11 = { font:{ name:"Aptos", size:11, bold:true }, al:{ horizontal:"center", vertical:"middle" } };
@@ -1813,32 +1907,34 @@ function sheetAcumulado(wb, C){
   XL.put(ws, r, 8, A.tot.rem, Object.assign({ fill:"C2F1C8" }, B11));
   XL.put(ws, r, 9, A.tot.pct == null ? "" : A.tot.pct, Object.assign({ fill:"C2F1C8", fmt:"0%" }, B11));
   XL.grid(ws, 3, 2, r, 9); XL.box(ws, 3, 2, r, 9, XL.med);
-  if (!list.length) return;
-  // Detalle de borrados
-  r += 2;
-  XL.merge(ws, r, 2, r, 9, "CUPOS BORRADOS", { font:{ name:"Aptos", size:12, bold:true }, fill:"FBE3D6", al:C_CENTER }); r++;
-  const h0 = r;
-  ["Fecha","Día","Hora","Camiones acumulados","Exportador","Cereal","Cupos borrados","Nota"].forEach((t, i) => XL.put(ws, r, i + 2, t, H));
-  ws.getRow(r).height = 30; r++;
-  const d0 = r;
-  list.forEach(b => {
-    const d = +b.d;
-    XL.put(ws, r, 2, XL.dateVal(addDays(C.weekStart, d)), Object.assign({ fmt:"dd/mm/yyyy" }, A11));
-    XL.put(ws, r, 3, DIAS[d], A11); XL.put(ws, r, 4, fmtHora(b.hora), A11);
-    XL.put(ws, r, 5, trim(b.acum) ? num(b.acum) : "", A11);
-    XL.put(ws, r, 6, trim(b.exp) || "TODOS", A11); XL.put(ws, r, 7, prodKey(b.prod) || "TODOS", A11);
-    XL.put(ws, r, 8, num(b.cant), B11);
-    XL.put(ws, r, 9, trim(b.nota), { font:{ name:"Aptos", size:11 } });
-    r++;
+  // Detalle por día, exportador y cereal
+  const det = [];
+  for (let d = 0; d < nd; d++){
+    dayRows(C, d).forEach(g => g.rows.forEach(x => { if (x.borr || x.tiene) det.push([d, trim(g.e.name), prodKey(x.p.name) || "—", x]); }));
+    if (num(C.borrGen[d]) || has(C.descargados[d])) det.push([d, "SIN ASIGNAR", "", { cupos:"", borr:num(C.borrGen[d]), act:"", des:has(C.descargados[d]) ? num(C.descargados[d]) : undefined, tiene:false, pct:null }]);
+  }
+  const table = (title, head, rows, put) => {
+    r += 2;
+    XL.merge(ws, r, 2, r, 1 + head.length, title, { font:{ name:"Aptos", size:12, bold:true }, fill:"FBE3D6", al:C_CENTER }); r++;
+    const h0 = r; head.forEach((t, i) => XL.put(ws, r, i + 2, t, H)); ws.getRow(r).height = 30; r++;
+    rows.forEach(x => { put(x, r); r++; });
+    XL.grid(ws, h0, 2, r - 1, 1 + head.length); XL.box(ws, h0, 2, r - 1, 1 + head.length, XL.med);
+  };
+  if (det.length) table("DETALLE POR DÍA", ["Fecha","Exportador","Cereal","Cupos","Borrados","Activados","Descargados","Cumplimiento"], det, ([d, e, p, x], rr) => {
+    XL.put(ws, rr, 2, XL.dateVal(addDays(C.weekStart, d)), Object.assign({ fmt:"[$-2C0A]ddd dd/mm" }, A11));
+    XL.put(ws, rr, 3, e, A11); XL.put(ws, rr, 4, p, A11); XL.put(ws, rr, 5, x.cupos, A11);
+    XL.put(ws, rr, 6, x.borr, { font:{ name:"Aptos", size:11, color:{ argb:"FFC00000" } }, al:A11.al });
+    XL.put(ws, rr, 7, x.act === "" ? "" : { formula:`E${rr}-F${rr}`, result:x.act }, B11);
+    XL.put(ws, rr, 8, x.tiene || x.des !== undefined && e === "SIN ASIGNAR" ? x.des : "", A11);
+    XL.put(ws, rr, 9, x.pct == null ? "" : { formula:`H${rr}/G${rr}`, result:x.pct }, Object.assign({ fmt:"0%" }, B11));
   });
-  XL.grid(ws, h0, 2, r - 1, 9); XL.box(ws, h0, 2, r - 1, 9, XL.med);
-  XL.put(ws, r, 7, "TOTAL", { font:{ name:"Aptos", size:11, bold:true }, al:{ horizontal:"right" } });
-  XL.put(ws, r, 8, { formula:`SUM(H${d0}:H${r - 1})`, result:list.reduce((a, b) => a + num(b.cant), 0) }, Object.assign({ fill:"C2F1C8" }, B11));
-  r += 2;
-  const g0 = r;
-  const grp = (col, title, arr) => { let rr = g0; XL.put(ws, rr, col, title, H); XL.put(ws, rr, col + 1, "Borrados", H); arr.forEach(([k, n]) => { rr++; XL.put(ws, rr, col, k, A11); XL.put(ws, rr, col + 1, n, A11); }); XL.grid(ws, g0, col, rr, col + 1); };
-  grp(2, "Exportador", borrGroup(C, "exp").map(([k, n]) => [k === "Todos" ? "TODOS" : k, n]));
-  grp(5, "Cereal", borrGroup(C, "prod").map(([k, n]) => [k === "Todos" ? "TODOS" : k, n]));
+  const wk = weekByExp(C);
+  if (wk.some(x => x.borr || x.des)) table("SEMANA POR EXPORTADOR Y CEREAL", ["Exportador","Cereal","Cupos","Borrados","Activados","Descargados","Cumplimiento","Remanente"], wk, (x, rr) => {
+    XL.put(ws, rr, 2, x.exp, A11); XL.put(ws, rr, 3, x.prod, A11); XL.put(ws, rr, 4, x.cupos, A11);
+    XL.put(ws, rr, 5, x.borr, { font:{ name:"Aptos", size:11, color:{ argb:"FFC00000" } }, al:A11.al });
+    XL.put(ws, rr, 6, x.act, B11); XL.put(ws, rr, 7, x.des, A11);
+    XL.put(ws, rr, 8, x.pct == null ? "" : x.pct, Object.assign({ fmt:"0%" }, B11)); XL.put(ws, rr, 9, x.rem, B11);
+  });
 }
 async function exportExcel(){
   const btn = $("xlsBtn"); btn.disabled = true;
@@ -2113,7 +2209,7 @@ async function newWeek(){
     ${S.cupos.exportadores.length ? `<p><small>Reemplaza lo que ya hay cargado en esta semana.</small></p>` : ""}`, [{ label:"Cancelar" }, { label:"Copiar", primary:true, value:"ok" }]);
   if (!r) return;
   const zero = r.f.m === "zero";
-  S.cupos = fixCupos({ domingo:prev.domingo, exportadores:prev.exportadores.map(e => ({ ...e, id:uid(), products:(e.products || []).map(p => ({ ...p, id:uid(), values:zero ? Array(7).fill("") : [...(p.values || [])] })) })) }, S.week);
+  S.cupos = fixCupos({ domingo:prev.domingo, exportadores:prev.exportadores.map(e => ({ ...e, id:uid(), products:(e.products || []).map(p => ({ ...p, id:uid(), values:zero ? Array(7).fill("") : [...(p.values || [])], borr:Array(7).fill(""), des:Array(7).fill("") })) })) }, S.week);
   scheduleSave("cupos"); rerender();
   toast("Semana copiada. Marcá los feriados si hay.");
 }
@@ -2182,7 +2278,6 @@ document.addEventListener("keydown", e => {
 $("page").addEventListener("input", onField);
 $("page").addEventListener("change", e => {
   if (e.target.tagName === "SELECT") onField(e);
-  if (e.target.dataset.f === "hora" && e.target.classList.contains("hora")){ const v = fmtHora(e.target.value); if (v !== e.target.value){ e.target.value = v; onField(e); } }
 });
 $("page").addEventListener("submit", onListSubmit);
 document.addEventListener("change", e => {
