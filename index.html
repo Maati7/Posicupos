@@ -574,7 +574,7 @@ const ICON = {
   eyeoff:'<path d="M9.9 4.2A10 10 0 0 1 12 4c6.5 0 10 8 10 8a17 17 0 0 1-2.2 3.2M6.6 6.6A16 16 0 0 0 2 12s3.5 7 10 7a9.7 9.7 0 0 0 5.4-1.6M3 3l18 18"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/>',
   trash:'<path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6"/>', chev:'<path d="m9 6 6 6-6 6"/>', left:'<path d="m15 18-6-6 6-6"/>', right:'<path d="m9 6 6 6-6 6"/>',
   copy:'<rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/>',
-  upload:'<path d="M12 21V9M7 14l5-5 5 5M5 3h14"/>', down2:'<path d="M12 3v12M7 10l5 5 5-5M5 21h14"/>', cal:'<rect x="3" y="4" width="18" height="17" rx="2"/><path d="M3 9h18M8 2v4M16 2v4"/>',
+  undo:'<path d="M9 14 4 9l5-5"/><path d="M4 9h11a5 5 0 0 1 0 10h-3"/>', upload:'<path d="M12 21V9M7 14l5-5 5 5M5 3h14"/>', down2:'<path d="M12 3v12M7 10l5 5 5-5M5 21h14"/>', cal:'<rect x="3" y="4" width="18" height="17" rx="2"/><path d="M3 9h18M8 2v4M16 2v4"/>',
   plus:'<path d="M12 5v14M5 12h14"/>', pause:'<path d="M10 4H6v16h4zM18 4h-4v16h4z"/>', play:'<path d="m6 4 14 8-14 8z"/>', split:'<path d="M16 3h5v5M8 3H3v5M21 3l-7 7M3 3l7 7M12 22v-8"/>',
 };
 const svg = (n, w = 2) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON[n]}</svg>`;
@@ -795,7 +795,7 @@ function menuItems(){
   }
   if (sec === "vagones") it.push(["copyPrev", "copy", "Copiar el día anterior"], ["import", "upload", "Cargar desde la POSIVAGONES (Excel)"]);
   if (sec === "cupos") it.push(["newWeek", "copy", "Copiar la semana anterior"], ["import", "upload", "Cargar desde el CUADRO CUPOS (Excel)"]);
-  if (it.length) it.push("-");
+  if (it.length) it.push(["undoBak", "undo", "Deshacer la última importación o copia"], "-");
   it.push(["backup", "down2", "Descargar copia de seguridad"], ["restore", "upload", "Restaurar copia de seguridad"]);
   return it;
 }
@@ -2196,19 +2196,56 @@ async function importCupos(wb, fname){
   const def = sheets.find(s => s.week === S.week) || sheets[sheets.length - 1];
   const r = await modal("Cargar el CUADRO CUPOS", `<p>El archivo tiene ${sheets.length} semana(s). Elegí cuál cargar:</p>
     <label class="fl" style="margin-bottom:12px"><span>Hoja</span><select class="in" name="s">${sheets.slice().reverse().map(s => `<option value="${esc(s.name)}"${s === def ? " selected" : ""}>${esc(s.name.trim())} · ${fmtD(s.week)} al ${fmtD(addDays(s.week, 5))}</option>`).join("")}</select></label>
-    <p><small>Se carga en esa semana y reemplaza lo que haya. Los exportadores ocultos en el Excel quedan en pausa y los que están debajo del resumen (como PTO ARROYO) quedan aparte.</small></p>`, [{ label:"Cancelar" }, { label:"Cargar", primary:true, value:"ok" }]);
+    <p><small>Se carga en esa semana y reemplaza los cupos que haya; los borrados y descargados que ya anotaron en el acumulado se mantienen. Los exportadores ocultos en el Excel quedan en pausa y los que están debajo del resumen (como PTO ARROYO) quedan aparte.</small></p>`, [{ label:"Cancelar" }, { label:"Cargar", primary:true, value:"ok" }]);
   if (!r) return;
   const x = parseCupos(wb, r.f.s);
   if (!x.week) return toast("No pude leer las fechas de esa hoja.", 5000);
   await applyImport("cupos", x.week, { exportadores:x.exportadores, feriados:x.feriados, domingo:x.domingo });
 }
+/* Lo anotado en el acumulado (borrados, descargados) no viene en el Excel: se pasa al cuadro nuevo */
+function keepAnotado(old, C){
+  if (!old) return C;
+  const kept = (a) => (a || []).some(has);
+  const find = (e, p) => { const ex = C.exportadores.find(x => trim(x.name).toUpperCase() === trim(e.name).toUpperCase());
+    return { ex, p:ex && ex.products.find(x => prodKey(x.name) === prodKey(p.name)) }; };
+  old.exportadores.forEach(e => e.products.forEach(p => {
+    if (!kept(p.borr) && !kept(p.des)) return;
+    let { ex, p:np } = find(e, p);
+    if (!ex){ ex = Object.assign(newExp(e.name), { aparte:e.aparte, inactivo:e.inactivo, products:[] }); C.exportadores.push(ex); }
+    if (!np){ np = newProduct(p.name); ex.products.push(np); }
+    np.borr = [...p.borr]; np.des = [...p.des];
+  }));
+  C.borrGen = [...old.borrGen]; C.descargados = [...old.descargados]; C.remAnterior = old.remAnterior;
+  return C;
+}
+// Antes de reemplazar algo entero (importar, copiar) se guarda la versión anterior para poder deshacer
+const curKey = t => t === "cupos" ? keyC(S.week) : t === "buques" ? keyB(S.date) : keyV(S.date);
+async function saveBak(t){
+  const v = S[t]; if (!v) return;
+  try{ await store.set("bak:" + curKey(t), JSON.stringify({ at:Date.now(), who:toUser((auth.currentUser || {}).email), data:clean(t) })); }catch(e){ console.warn("sin copia previa", e); }
+}
+async function undoBak(){
+  const t = S.sec; if (!["buques","vagones","cupos"].includes(t)) return;
+  await flush();
+  const b = await loadJSON("bak:" + curKey(t));
+  if (!b || !b.data) return toast("No hay una versión anterior guardada para " + (t === "cupos" ? "esta semana." : "este día."), 4000);
+  const when = new Date(b.at).toLocaleString("es-AR", { day:"2-digit", month:"2-digit", hour:"2-digit", minute:"2-digit" });
+  if (!confirm(`Se vuelve a como estaba antes del ${when}${b.who ? " (" + b.who + ")" : ""}, cuando se importó o copió encima. Lo de ahora queda guardado por si querés volver. ¿Seguir?`)) return;
+  const fix = t === "cupos" ? fixCupos : t === "buques" ? fixBuques : fixVagones;
+  await saveBak(t);
+  S[t] = fix(b.data, t === "cupos" ? S.week : S.date);
+  pending.add(t); await flush(); rerender();
+  toast("Listo, se recuperó la versión anterior.");
+}
 async function applyImport(t, when, data){
   await flush();
   if (t === "cupos"){
     if (when !== S.week){ await loadWeek(when); }
-    S.cupos = fixCupos(data, when);
+    await saveBak("cupos");
+    S.cupos = keepAnotado(S.cupos, fixCupos(data, when));
   } else {
     if (when !== S.date){ await loadDay(when); if (S.sec === "resumen") await ensureResumenCupos(); }
+    await saveBak(t);
     if (t === "buques") S.buques = fixBuques(data, when); else S.vagones = fixVagones(data, when);
   }
   pending.add(t); await flush();
@@ -2226,6 +2263,7 @@ async function copyPrev(){
   if (!prev) return toast("No encontré datos en los 10 días anteriores.", 4000);
   const cur = t === "buques" ? S.buques.units.some(u => u.vessels.length) : S.vagones.rows.length;
   if (cur && !confirm(`Se va a reemplazar lo cargado el ${fmtD(S.date)} con lo del ${fmtD(from)}. ¿Seguir?`)) return;
+  if (cur) await saveBak(t);
   if (t === "buques") S.buques = fixBuques({ units:prev.units.map(u => ({ ...u, id:uid(), vessels:(u.vessels || []).map(v => ({ ...v, id:uid() })) })) }, S.date);
   else S.vagones = fixVagones({ rows:prev.rows.map(r => ({ ...r, id:uid() })) }, S.date);
   scheduleSave(t); rerender();
@@ -2241,7 +2279,10 @@ async function newWeek(){
     ${S.cupos.exportadores.length ? `<p><small>Reemplaza lo que ya hay cargado en esta semana.</small></p>` : ""}`, [{ label:"Cancelar" }, { label:"Copiar", primary:true, value:"ok" }]);
   if (!r) return;
   const zero = r.f.m === "zero";
+  if (S.cupos.exportadores.length) await saveBak("cupos");
+  const oldC = S.cupos;
   S.cupos = fixCupos({ domingo:prev.domingo, exportadores:prev.exportadores.map(e => ({ ...e, id:uid(), products:(e.products || []).map(p => ({ ...p, id:uid(), values:zero ? Array(7).fill("") : [...(p.values || [])], borr:Array(7).fill(""), des:Array(7).fill("") })) })) }, S.week);
+  keepAnotado(oldC, S.cupos);
   scheduleSave("cupos"); rerender();
   toast("Semana copiada. Marcá los feriados si hay.");
 }
@@ -2284,6 +2325,7 @@ const ACTIONS = Object.assign({}, ACT_B, ACT_V, ACT_C, ACT_L, {
   import(){ closeMenu(); $("xlsIn").click(); },
   addUnit(){ closeMenu(); ACT_B.addUnit(); },
   backup(){ closeMenu(); backup(); },
+  undoBak(){ closeMenu(); undoBak(); },
   restore(){ closeMenu(); $("bakIn").click(); },
   closePrev(){ const p = $("preview"); if (p) p.remove(); },
   doPrint(){ doPrint(); },
