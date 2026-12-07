@@ -240,6 +240,9 @@ table.et tfoot td{font-weight:700;background:var(--surface-2);padding:8px 6px;bo
 .dgrid tr.sub td{font-size:.84rem;color:var(--muted);background:var(--surface-2,transparent)}
 .dgrid tr.gen td{background:var(--surface-2,transparent)}
 .dgrid tfoot td{font-weight:700}
+.dgrid .pendc{color:#B26A00;font-weight:600}
+.addrow{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:8px 4px 0;font-size:.86rem;font-weight:600;color:var(--accent)}
+.addrow select{max-width:320px}
 .acum .subh{margin:16px 4px 6px;font-size:.78rem;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:var(--muted)}
 .acum table.wk tbody tr{cursor:pointer}
 .acum table.wk tr.selrow td{background:color-mix(in srgb,var(--accent) 10%,transparent)}
@@ -1203,15 +1206,38 @@ const pctCell = p => p == null ? "" : `<span class="pctb ${pctCls(p)}"><i style=
 const has = v => trim(v) !== "";
 const mainExps = C => expActive(C).filter(e => !e.aparte);
 // Filas de un día: cada producto de cada exportador (los que tienen cupo ese día o algo anotado)
+// ¿El día ya cuenta para el remanente? (pasó, o tiene algo descargado)
+const dayLive = (C, d) => addDays(C.weekStart, d) <= todayISO() || has(C.descargados[d]) || C.exportadores.some(e => e.products.some(p => has(p.des[d])));
+const rowKey = (e, p) => trim(e.name).toUpperCase() + "|" + prodKey(p.name);
+// Lo que le quedaba pendiente a cada exportador/cereal al empezar cada día (arrastra la semana anterior)
+function pendMap(C, carry){
+  const nd = nDays(C), m = new Map();
+  mainExps(C).forEach(e => e.products.forEach(p => {
+    const a = Array(nd + 1).fill(0); a[0] = (carry && carry.get(rowKey(e, p))) || 0;
+    for (let d = 0; d < nd; d++) a[d + 1] = a[d] + (dayLive(C, d) ? num(p.values[d]) - num(p.borr[d]) - num(p.des[d]) : 0);
+    m.set(p.id, a);
+  }));
+  return m;
+}
+// Remanente con que cierra la semana cada exportador/cereal (para arrastrar a la siguiente)
+function carryOut(C){ const m = new Map(), pm = pendMap(C, null), nd = nDays(C); mainExps(C).forEach(e => e.products.forEach(p => { const k = rowKey(e, p); m.set(k, (m.get(k) || 0) + pm.get(p.id)[nd]); })); return m; }
+const PREV_CARRY = {};
+const PM_CACHE = { C:null, sig:"", m:null };
+function pendOf(C){
+  const sig = JSON.stringify([C.exportadores, C.descargados, C.domingo, todayISO(), !!PREV_CARRY[C.weekStart]]);
+  if (PM_CACHE.C !== C || PM_CACHE.sig !== sig){ PM_CACHE.C = C; PM_CACHE.sig = sig; PM_CACHE.m = pendMap(C, PREV_CARRY[C.weekStart]); }
+  return PM_CACHE.m;
+}
 function dayRows(C, d){
-  return mainExps(C).map(e => ({ e, rows:e.products.filter(p => num(p.values[d]) || has(p.borr[d]) || has(p.des[d])).map(p => {
-    const cupos = num(p.values[d]), borr = num(p.borr[d]), act = cupos - borr, des = num(p.des[d]), tiene = has(p.des[d]);
-    return { p, cupos, borr, act, des, tiene, pct:tiene && act > 0 ? des / act : null, rem:act - des };
+  const pm = pendOf(C);
+  return mainExps(C).map(e => ({ e, rows:e.products.filter(p => num(p.values[d]) || has(p.borr[d]) || has(p.des[d]) || (pm.get(p.id) || [])[d] > 0 || (S.acExtra && S.acExtra.has(p.id + "@" + d))).map(p => {
+    const cupos = num(p.values[d]), borr = num(p.borr[d]), act = cupos - borr, des = num(p.des[d]), tiene = has(p.des[d]), pend = (pm.get(p.id) || [])[d] || 0;
+    return { p, cupos, borr, act, des, tiene, pend, pct:tiene && act > 0 ? des / act : null, rem:act - des };
   }) })).filter(g => g.rows.length);
 }
 function sumRows(rows){
-  const t = { cupos:0, borr:0, act:0, des:0, tiene:false, ta:0, td:0 };
-  rows.forEach(r => { t.cupos += r.cupos; t.borr += r.borr; t.act += r.act; t.des += r.des; if (r.tiene){ t.tiene = true; t.ta += r.act; t.td += r.des; } });
+  const t = { cupos:0, borr:0, act:0, des:0, tiene:false, ta:0, td:0, pend:0 };
+  rows.forEach(r => { t.pend += r.pend || 0; t.cupos += r.cupos; t.borr += r.borr; t.act += r.act; t.des += r.des; if (r.tiene){ t.tiene = true; t.ta += r.act; t.td += r.des; } });
   t.rem = t.act - t.des; t.pct = t.ta > 0 ? t.td / t.ta : null; return t;
 }
 // Totales del día (incluye la fila "Sin asignar")
@@ -1237,7 +1263,7 @@ let prevRemFor = null;
 function ensurePrevRem(){
   const w = S.week; if (prevRemFor === w) return;
   prevRemFor = w; if (!(w in PREV_REM)) PREV_REM[w] = null;
-  loadJSON(keyC(addDays(w, -7))).then(o => { PREV_REM[w] = o ? remFinal(o) : 0; if (S.sec === "cupos" && S.week === w) refreshAcum(); }).catch(() => {});
+  loadJSON(keyC(addDays(w, -7))).then(o => { PREV_REM[w] = o ? remFinal(o) : 0; PREV_CARRY[w] = o && o.weekStart ? carryOut(fixCupos(JSON.parse(JSON.stringify(o)), o.weekStart)) : new Map(); if (S.sec === "cupos" && S.week === w) refreshAcum(); }).catch(() => {});
 }
 const remInicial = C => has(C.remAnterior) ? num(C.remAnterior) : (PREV_REM[C.weekStart] || 0);
 function acumRows(C){
@@ -1261,7 +1287,7 @@ function weekByExp(C){
     const vivo = dayTot(C, d).tiene || addDays(C.weekStart, d) <= today;
     dayRows(C, d).forEach(g => g.rows.forEach(r => {
       const k = (trim(g.e.name) || "Sin nombre") + "\u0000" + (prodKey(r.p.name) || "—");
-      if (!m.has(k)) m.set(k, { exp:trim(g.e.name) || "Sin nombre", prod:prodKey(r.p.name) || "—", rows:[], rem:0 });
+      if (!m.has(k)){ const cr = PREV_CARRY[C.weekStart]; m.set(k, { exp:trim(g.e.name) || "Sin nombre", prod:prodKey(r.p.name) || "—", rows:[], rem:(cr && cr.get(rowKey(g.e, r.p))) || 0 }); }
       const x = m.get(k); x.rows.push(r); if (vivo) x.rem += r.rem;
     }));
   }
@@ -1284,29 +1310,34 @@ function dayTabsHTML(C){
 }
 const neg = n => n < 0 ? ' style="color:var(--danger,#c0392b)"' : "";
 function cellsHTML(id, t){ // celdas calculadas: activados · % · remanente
-  return { act:`<td class="n mh" id="${id}-a"><b>${fmtN(t.act)}</b></td>`, pct:`<td class="n" id="${id}-p">${pctCell(t.pct)}</td>`, rem:`<td class="n mh" id="${id}-r"${neg(t.rem)}>${t.tiene ? fmtN(t.rem) : ""}</td>` };
+  return { act:`<td class="n mh" id="${id}-a"><b>${fmtN(t.act)}</b></td>`, pct:`<td class="n" id="${id}-p">${pctCell(t.pct)}</td>`, rem:`<td class="n" id="${id}-r"${neg((t.pend || 0) + t.rem)}>${t.tiene || t.pend ? fmtN((t.pend || 0) + t.rem) : ""}</td>` };
+}
+function addRowHTML(C, d, groups){
+  const shown = new Set(groups.flatMap(g => g.rows.map(r => r.p.id)));
+  const opts = mainExps(C).flatMap(e => e.products.filter(p => !shown.has(p.id) && trim(p.name)).map(p => `<option value="${p.id}">${esc(trim(e.name))} · ${esc(prodKey(p.name))}</option>`)).join("");
+  return opts ? `<label class="addrow">+ Descargó otro exportador: <select class="in" id="addRowSel" data-act-change="addRow"><option value="">Elegí exportador y cereal…</option>${opts}</select></label>` : "";
 }
 function dayGridHTML(C){
   const d = acDay(C), groups = dayRows(C, d), T = dayTot(C, d);
   const inp = (o, f, v, lbl, cls) => `<input class="in num${cls ? " " + cls : ""}" data-o="${o}" data-f="${f}" data-i="${d}" value="${esc(v)}" placeholder="—" inputmode="numeric" autocomplete="off" aria-label="${lbl}">`;
   let body = "";
   groups.forEach(g => {
-    body += `<tr class="ghead"><td colspan="8">${esc(trim(g.e.name) || "Sin nombre")}</td></tr>`;
+    body += `<tr class="ghead"><td colspan="9">${esc(trim(g.e.name) || "Sin nombre")}</td></tr>`;
     g.rows.forEach((r, i) => { reg(r.p); const c = cellsHTML("dg-" + r.p.id, r), pc = prodColor(r.p.name);
       body += `<tr${i === 0 ? ' class="gstart"' : ""}><td class="dexp">${i === 0 ? `<b>${esc(trim(g.e.name) || "Sin nombre")}</b>` : ""}</td>
-        <td><span class="pdot" style="--pc:${pc || "var(--muted)"}"></span>${esc(prodKey(r.p.name) || "—")}<small class="mcup">${fmtN(r.cupos)} cupos</small></td><td class="n mh">${fmtN(r.cupos)}</td>
+        <td><span class="pdot" style="--pc:${pc || "var(--muted)"}"></span>${esc(prodKey(r.p.name) || "—")}<small class="mcup">${fmtN(r.cupos)} cupos${r.pend > 0 ? ` · venía ${fmtN(r.pend)}` : ""}</small></td><td class="n mh pendc">${r.pend > 0 ? fmtN(r.pend) : ""}</td><td class="n mh">${fmtN(r.cupos)}</td>
         <td class="w">${inp(r.p.id, "borr", r.p.borr[d], "Borrados " + g.e.name + " " + r.p.name, "bq")}</td>${c.act}
         <td class="w">${inp(r.p.id, "des", r.p.des[d], "Descargados " + g.e.name + " " + r.p.name)}</td>${c.pct}${c.rem}</tr>`; });
     if (g.rows.length > 1){ const t = sumRows(g.rows), c = cellsHTML("dge-" + g.e.id, t);
-      body += `<tr class="sub"><td></td><td>Total ${esc(trim(g.e.name))}</td><td class="n mh">${fmtN(t.cupos)}</td><td class="n bq" id="dge-${g.e.id}-b">${fmtN(t.borr)}</td>${c.act}<td class="n" id="dge-${g.e.id}-d">${fmtN(t.des)}</td>${c.pct}${c.rem}</tr>`; }
+      body += `<tr class="sub"><td></td><td>Total ${esc(trim(g.e.name))}</td><td class="n mh pendc">${t.pend > 0 ? fmtN(t.pend) : ""}</td><td class="n mh">${fmtN(t.cupos)}</td><td class="n bq" id="dge-${g.e.id}-b">${fmtN(t.borr)}</td>${c.act}<td class="n" id="dge-${g.e.id}-d">${fmtN(t.des)}</td>${c.pct}${c.rem}</tr>`; }
   });
   REG.set(C.weekStart, C);
-  body += `<tr class="gstart gen"><td class="dexp"><b>Sin asignar</b></td><td class="muted" style="font-size:.8rem"><span class="mgen">Sin asignar</span><span class="dsk">a todos / sin detalle</span></td><td class="mh"></td>
-    <td class="w">${inp(C.weekStart, "borrGen", C.borrGen[d], "Borrados sin asignar", "bq")}</td><td class="mh"></td><td class="w">${inp(C.weekStart, "descargados", C.descargados[d], "Descargados sin asignar")}</td><td></td><td class="mh"></td></tr>`;
+  body += `<tr class="gstart gen"><td class="dexp"><b>Sin asignar</b></td><td class="muted" style="font-size:.8rem"><span class="mgen">Sin asignar</span><span class="dsk">a todos / sin detalle</span></td><td class="mh"></td><td class="mh"></td>
+    <td class="w">${inp(C.weekStart, "borrGen", C.borrGen[d], "Borrados sin asignar", "bq")}</td><td class="mh"></td><td class="w">${inp(C.weekStart, "descargados", C.descargados[d], "Descargados sin asignar")}</td><td></td><td></td></tr>`;
   const c = cellsHTML("dgt", T);
-  const foot = `<tr><td class="dexp">Total del día</td><td><span class="mgen">Total del día</span></td><td class="n mh">${fmtN(T.cupos)}</td><td class="n bq" id="dgt-b">${fmtN(T.borr)}</td>${c.act}<td class="n" id="dgt-d">${fmtN(T.des)}</td>${c.pct}${c.rem}</tr>`;
-  return `<div class="tw"><table class="et dgrid"><thead><tr><th class="dexp">Exportador</th><th>Cereal</th><th class="n mh">Cupos</th><th class="n">Borrados</th><th class="n mh">Activados</th><th class="n">Descargados</th><th class="n">Cumplim.</th><th class="n mh">Remanente</th></tr></thead>
-    <tbody>${groups.length ? "" : `<tr><td colspan="8" class="empty-note" style="padding:12px">No hay cupos cargados para el ${DIAS[d].toLowerCase()}.</td></tr>`}${body}</tbody><tfoot>${foot}</tfoot></table></div>`;
+  const foot = `<tr><td class="dexp">Total del día</td><td><span class="mgen">Total del día</span></td><td class="n mh pendc">${T.pend > 0 ? fmtN(T.pend) : ""}</td><td class="n mh">${fmtN(T.cupos)}</td><td class="n bq" id="dgt-b">${fmtN(T.borr)}</td>${c.act}<td class="n" id="dgt-d">${fmtN(T.des)}</td>${c.pct}${c.rem}</tr>`;
+  return `<div class="tw"><table class="et dgrid"><thead><tr><th class="dexp">Exportador</th><th>Cereal</th><th class="n mh" title="Remanente que traía de los días anteriores">Venía</th><th class="n mh">Cupos</th><th class="n">Borrados</th><th class="n mh">Activados</th><th class="n">Descargados</th><th class="n">Cumplim.</th><th class="n" title="Venía + activados − descargados">Queda</th></tr></thead>
+    <tbody>${groups.length ? "" : `<tr><td colspan="9" class="empty-note" style="padding:12px">No hay cupos ni remanentes para el ${DIAS[d].toLowerCase()}.</td></tr>`}${body}</tbody><tfoot>${foot}</tfoot></table></div>${addRowHTML(C, d, groups)}`;
 }
 function acumBody(C, A){
   const s = n => n == null ? "" : fmtN(n), sel = acDay(C);
@@ -1319,7 +1350,7 @@ function weekExpHTML(C){
   return `<details class="wexp"${w.some(x => x.des || x.borr) ? " open" : ""}><summary>Semana por exportador y cereal</summary><div class="tw"><table class="et">
     <thead><tr><th>Exportador</th><th>Cereal</th><th class="n">Cupos</th><th class="n">Borrados</th><th class="n">Activados</th><th class="n">Descargados</th><th class="n">Cumplim.</th><th class="n">Remanente</th></tr></thead>
     <tbody>${w.map((x, i) => `<tr${i && w[i - 1].exp === x.exp ? "" : ' class="gstart"'}><td class="dexp">${i && w[i - 1].exp === x.exp ? "" : `<b>${esc(x.exp)}</b>`}</td><td>${esc(x.prod)}</td><td class="n">${fmtN(x.cupos)}</td><td class="n bq">${fmtN(x.borr)}</td><td class="n"><b>${fmtN(x.act)}</b></td><td class="n">${fmtN(x.des)}</td><td class="n">${pctCell(x.pct)}</td><td class="n"${neg(x.rem)}>${fmtN(x.rem)}</td></tr>`).join("")}</tbody></table></div>
-    <small class="muted">El remanente cuenta los días hasta hoy. Lo anotado en "Sin asignar" no entra en esta tabla.</small></details>`;
+    <small class="muted">El remanente incluye lo que venía de la semana anterior y cuenta los días hasta hoy. Lo anotado en "Sin asignar" no entra en esta tabla.</small></details>`;
 }
 function remAntHTML(C){
   const auto = PREV_REM[C.weekStart];
@@ -1342,7 +1373,8 @@ function acumHTML(C){
 function setCalc(id, t){
   const a = $(id + "-a"), p = $(id + "-p"), r = $(id + "-r");
   if (a) a.innerHTML = `<b>${fmtN(t.act)}</b>`; if (p) p.innerHTML = pctCell(t.pct);
-  if (r){ r.textContent = t.tiene ? fmtN(t.rem) : ""; r.style.color = t.rem < 0 ? "var(--danger,#c0392b)" : ""; }
+  const q = (t.pend || 0) + t.rem;
+  if (r){ r.textContent = t.tiene || t.pend ? fmtN(q) : ""; r.style.color = q < 0 ? "var(--danger,#c0392b)" : ""; }
 }
 function refreshAcum(){
   const C = S.cupos, k = $("acumKpi"); if (!k) return;
@@ -2277,6 +2309,7 @@ document.addEventListener("keydown", e => {
 });
 $("page").addEventListener("input", onField);
 $("page").addEventListener("change", e => {
+  if (e.target.id === "addRowSel"){ const id = e.target.value; if (!id) return; (S.acExtra = S.acExtra || new Set()).add(id + "@" + S.acDay); $("dgrid").innerHTML = dayGridHTML(S.cupos); const i = document.querySelector(`#dgrid [data-o="${id}"][data-f="des"]`); if (i) i.focus(); return; }
   if (e.target.tagName === "SELECT") onField(e);
 });
 $("page").addEventListener("submit", onListSubmit);
